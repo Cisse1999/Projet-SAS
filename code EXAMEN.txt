@@ -1,0 +1,101 @@
+/* 1. Importer le fichier */
+data sinistres;
+    infile 'chemin_vers_votre_fichier/donnees_projet_SAS_2024.csv' delimiter=',' dsd firstobs=2;
+    input ID_ASS $ DATE_SIN : mmddyy. GARANTIE $ COUT_SIN REC_SIN PMT_SIN PRIME_ANN;
+    format DATE_SIN mmddyy10.;
+run;
+
+/* 2. Créer la variable BRANCHE */
+data sinistres;
+    set sinistres;
+    if upcase(substr(GARANTIE,1,1)) ge 'A' and upcase(substr(GARANTIE,1,1)) le 'M' then BRANCHE = 'Dommages aux biens';
+    else BRANCHE = 'Santé des personnes';
+run;
+
+/* 3. Créer la variable ID_SIN */
+data sinistres;
+    set sinistres;
+    ID_SIN = substr(put(year(DATE_SIN),2.),3,2) || GARANTIE || substr(ID_ASS,length(ID_ASS)-3);
+run;
+
+/* 4. Calcul des provisions */
+data sinistres;
+    set sinistres;
+    PROV_SIN = COUT_SIN - REC_SIN;
+    if PROV_SIN < 0 then PROV_SIN = 0;
+    PROV_SIN_NETTE = PROV_SIN - PMT_SIN;
+    if PROV_SIN_NETTE < 0 then PROV_SIN_NETTE = 0;
+run;
+
+/* 5. Calcul du ratio S/C */
+data sinistres;
+    set sinistres;
+    SIN_COT = COUT_SIN / PRIME_ANN;
+run;
+
+/* 5.b. Table de synthèse du ratio S/C moyen par garantie */
+proc means data=sinistres mean;
+    class GARANTIE;
+    var SIN_COT;
+    output out=ratio_garantie_mean mean=SIN_COT_mean;
+run;
+
+/* 5.c. Table de synthèse du ratio S/C moyen par branche */
+proc means data=sinistres mean;
+    class BRANCHE;
+    var SIN_COT;
+    output out=ratio_branche_mean mean=SIN_COT_mean;
+run;
+
+/* 5.d. Commentaire sur la branche la plus rentable */
+/* À compléter avec l'observation des résultats */
+
+/* 6.a. Création de la table TOP_SIN */
+data top_sin;
+    set sinistres;
+    if COUT_SIN > 2500 then do;
+        COUT_SIN = int(COUT_SIN); /* Retirer les centimes */
+        output;
+    end;
+    keep GARANTIE ID_SIN COUT_SIN;
+run;
+
+/* 6.b. Trier la table TOP_SIN */
+proc sort data=top_sin;
+    by descending COUT_SIN;
+run;
+
+/* 7. Table récapitulative SIN_MOYENS */
+proc means data=sinistres mean;
+    class GARANTIE;
+    var COUT_SIN;
+    output out=sin_moyens mean=COUT_SIN_mean;
+run;
+
+/* 8. Table PROV_PAR_BRANCHE */
+proc sql;
+    create table prov_par_branche as
+    select BRANCHE, sum(PROV_SIN_NETTE) as PROV_TOTALE
+    from sinistres
+    group by BRANCHE;
+quit;
+
+/* 9. Supprimer la table SIN_MOYENS */
+proc datasets library=work nolist;
+    delete sin_moyens;
+quit;
+
+/* 10. Créer la table ANCIENNETE_SIN */
+data sasuser.anciennete_sin;
+    set sinistres;
+    DATE_OBS = today();
+    ANCIENNETE = year(today()) - year(DATE_SIN);
+    if ANCIENNETE < 4 then TRANCHE_ANCIENNETE = 'Moins de 4 ans';
+    else TRANCHE_ANCIENNETE = '4 ans et plus';
+    format DATE_OBS date9.;
+run;
+
+/* 11. Table SYNTHESE_FINALE */
+proc freq data=sinistres;
+    tables BRANCHE GARANTIE TRANCHE_ANCIENNETE / out=synthese_finale;
+run;
